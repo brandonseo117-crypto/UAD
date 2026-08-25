@@ -8,8 +8,40 @@ import ants
 import antspynet
 from nilearn import datasets
 import nibabel as nib
+import numpy as np
+from monai.transforms.compose import Compose
+from monai.transforms.utility.array import EnsureChannelFirst, EnsureType, CastToType
+from monai.transforms.spatial.array import Spacing
+from monai.transforms.croppad.array import ResizeWithPadOrCrop
+from monai.transforms.intensity.array import ScaleIntensity
 
 ants_temp = ants.image_read('mni152_template_1mm.nii.gz')
+
+monai_transforms = Compose([
+    EnsureChannelFirst(),
+    Spacing(pixdim=(1.55, 1.55, 1.55), mode="bilinear"),
+    ResizeWithPadOrCrop(spatial_size=(128, 128, 128), mode="constant", value=0.0),
+    
+    ScaleIntensity(minv=0.0, maxv=1.0),
+    
+    CastToType(dtype=torch.float32),
+    EnsureType(track_meta=False)
+])
+
+monai_mask_transforms = Compose([
+    EnsureChannelFirst(),
+    Spacing(
+        pixdim=(1.55, 1.55, 1.55),
+        mode="nearest"
+    ),
+    ResizeWithPadOrCrop(
+        spatial_size=(128, 128, 128),
+        mode="constant",
+        value=0
+    ),
+    CastToType(dtype=torch.float32),
+    EnsureType(track_meta=False)
+])
 
 def preprocess(nifti_file, target_shape=(128, 128, 128)):
     # N4 Bias Field Correction
@@ -25,32 +57,23 @@ def preprocess(nifti_file, target_shape=(128, 128, 128)):
     # Map to MNI152 space using ANTs registration
     reg = ants.registration(fixed=ants_temp, moving=stripped_img, type_of_transform='Affine')
     normalized_img = reg['warpedmovout']
-
-    # Convert ANTs image to TorchIO ScalarImage
-    nib_img = ants.to_nibabel_nifti(normalized_img)  # Convert to nibabel format for TorchIO compatibility
-    torchio_scalar_img = tio.ScalarImage(
-        tensor=torch.from_numpy(nib_img.get_fdata(dtype=np.float32)).unsqueeze(0),
-        affine=nib_img.affine
+    normalized_mask = ants.apply_transforms(
+        fixed=ants_temp,
+        moving=binary_mask,
+        transformlist=reg['fwdtransforms'],
+        interpolator='nearestNeighbor'
     )
+    np_img = normalized_img.numpy().astype(np.float32)
+    np_mask = normalized_mask.numpy().astype(np.float32)
 
-    # Center Crop or Pad and Z-Score Normalization
-    transforms = tio.Compose([
-        tio.Resample(1.55, image_interpolation='linear'),  # Resample to isotropic 1.5mm voxel size
-        tio.CropOrPad(target_shape, padding_mode=0),  # Center crop/pad with zeros
-        tio.ZNormalization(masking_method=lambda x: x > 0)  # Z-score normalization inside brain mask
-    ])
+    tensor = monai_transforms(np_img)
+    tensor = tensor.unsqueeze(0)
 
-    processed_subject = transforms(torchio_scalar_img)
-    processed_tensor = processed_subject.data
-    processed_affine = processed_subject.affine
+    mask = monai_mask_transforms(np_mask)
+    mask = mask.unsqueeze(0)
+    mask = (mask > 0.5).float()
 
-    processed_tensor = torch.where(processed_tensor > (processed_tensor.min() + 1e-4), 
-                                   processed_tensor, 
-                                   torch.tensor(0.0)
-                                   )
-
-    processed_tensor = processed_tensor.unsqueeze(0).float()
-    return processed_tensor, processed_affine
+    return tensor, mask
 
 def tensor_to_nifti(tensor: torch.Tensor, output_path: str, affine: np.ndarray = None):
     """

@@ -96,8 +96,6 @@ class MambaModel(nn.Module):
         
         return out
 
-
-
 class DualDomainLoss(nn.Module):
     def __init__(self, alpha=1.0, beta=0.4):
         super().__init__()
