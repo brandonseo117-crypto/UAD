@@ -10,16 +10,13 @@ from nilearn import datasets
 import nibabel as nib
 import numpy as np
 from monai.transforms.compose import Compose
-from monai.transforms.utility.array import EnsureChannelFirst, EnsureType, CastToType
-from monai.transforms.spatial.array import Spacing
+from monai.transforms.utility.array import EnsureType, CastToType
 from monai.transforms.croppad.array import ResizeWithPadOrCrop
 from monai.transforms.intensity.array import ScaleIntensity
 
 ants_temp = ants.image_read('mni152_template_1mm.nii.gz')
 
 monai_transforms = Compose([
-    EnsureChannelFirst(),
-    Spacing(pixdim=(1.55, 1.55, 1.55), mode="bilinear"),
     ResizeWithPadOrCrop(spatial_size=(128, 128, 128), mode="constant", value=0.0),
     
     ScaleIntensity(minv=0.0, maxv=1.0),
@@ -29,11 +26,6 @@ monai_transforms = Compose([
 ])
 
 monai_mask_transforms = Compose([
-    EnsureChannelFirst(),
-    Spacing(
-        pixdim=(1.55, 1.55, 1.55),
-        mode="nearest"
-    ),
     ResizeWithPadOrCrop(
         spatial_size=(128, 128, 128),
         mode="constant",
@@ -43,7 +35,7 @@ monai_mask_transforms = Compose([
     EnsureType(track_meta=False)
 ])
 
-def preprocess(nifti_file, target_shape=(128, 128, 128)):
+def preprocess(nifti_file):
     # N4 Bias Field Correction
     img = ants.image_read(nifti_file)
     brain_mask = ants.get_mask(img, low_thresh=None, cleanup=2)
@@ -63,8 +55,23 @@ def preprocess(nifti_file, target_shape=(128, 128, 128)):
         transformlist=reg['fwdtransforms'],
         interpolator='nearestNeighbor'
     )
-    np_img = normalized_img.numpy().astype(np.float32)
-    np_mask = normalized_mask.numpy().astype(np.float32)
+
+    normalized_img = ants.resample_image(
+        normalized_img,
+        (1.55, 1.55, 1.55),
+        use_voxels=False,
+        interp_type=1
+    )
+
+    normalized_mask = ants.resample_image(
+        normalized_mask,
+        (1.55, 1.55, 1.55),
+        use_voxels=False,
+        interp_type=0
+    )
+
+    np_img = normalized_img.numpy().astype(np.float32)[None, ...]
+    np_mask = normalized_mask.numpy().astype(np.float32)[None, ...]
 
     tensor = monai_transforms(np_img)
     tensor = tensor.unsqueeze(0)
@@ -106,7 +113,7 @@ if __name__ == "__main__":
         print(f"[{idx}/{len(nifti_files)}] Preprocessing: {nifti_file.name}")
         
         try:
-            processed_tensor = preprocess(
+            tensor, mask = preprocess(
                 nifti_file=str(nifti_file),
                 target_shape=(128, 128, 128)
             )
@@ -114,13 +121,21 @@ if __name__ == "__main__":
             # Safely strip out the extension to create a clean output name
             clean_stem = nifti_file.name.split('.nii')[0]
             save_path = output_directory / f"{clean_stem}_preprocessed.pt"
+
+            print(tensor.shape)
+            print(mask.shape)
+            print(tensor.min(), tensor.max())
+            print(torch.unique(mask))
             
             # Save the raw tensor array to your disk
-            torch.save(processed_tensor, save_path)
-            print(f"   Saved successfully! Shape: {tuple(processed_tensor.shape)}")
+            torch.save(tensor, save_path)
+            print(f"   Saved successfully! Shape: {tuple(tensor.shape)}")
             
         except Exception as e:
             print(f"Error processing file {nifti_file.name}: {str(e)}")
             continue
+
+        if idx > 10:
+            break
 
     print(f"\n Tensors saved to: {output_directory.resolve()}")
