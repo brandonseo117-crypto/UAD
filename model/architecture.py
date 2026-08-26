@@ -30,7 +30,7 @@ class ToM(nn.Module):
         z_f = rearrange(x, 'b c d h w -> b (d h w) c')
         out_f = self.mamba1(z_f)
         out_f = rearrange(out_f, 'b (d h w) c -> b c d h w', d=D, h=H, w=W)
-        
+
         z_r = rearrange(torch.flip(x, dims=[2,3,4]).contiguous(), 'b c d h w -> b (d h w) c')
         out_r = self.mamba2(z_r)
         out_r = rearrange(out_r, 'b (d h w) c -> b c d h w', d=D, h=H, w=W)
@@ -43,7 +43,7 @@ class ToM(nn.Module):
         return out_f + out_s + out_r
 
 class MambaBlock(nn.Module):
-    def __init__(self, channels=192):
+    def __init__(self, channels):
         super().__init__()
         self.gsc = GatedSpatialConvolution(channels)
         self.ln1 = nn.LayerNorm(channels)
@@ -54,7 +54,7 @@ class MambaBlock(nn.Module):
             nn.GELU(),
             nn.Linear(channels*2, channels)
             )
-        
+
     def forward(self, x):
         gsc_out = self.gsc(x)
         ln1_in = rearrange(gsc_out, 'b c d h w -> b d h w c')
@@ -70,50 +70,57 @@ class MambaBlock(nn.Module):
 class MambaModel(nn.Module):
     def __init__(self, in_channels=1, out_channels=1):
         super().__init__()
-        #encoder part
-        self.stem = nn.Conv3d(in_channels=in_channels, out_channels=32, kernel_size=7, stride=2, padding=3)
+        # Encoder
+        self.stem = nn.Conv3d(in_channels, 32, kernel_size=7, stride=2, padding=3) # 64x64x64
         self.mambablock1 = MambaBlock(32)
-        self.downsample = nn.Conv3d(in_channels=32, out_channels=128, kernel_size=3, stride=2, padding=1)
-        self.mambablock2 = MambaBlock(128)
-
-        #decoder part
+        self.downsample1 = nn.Conv3d(32, 64, kernel_size=3, stride=2, padding=1)  # 32x32x32
+        self.mambablock2 = MambaBlock(64)
+        self.downsample2 = nn.Conv3d(64, 128, kernel_size=3, stride=2, padding=1) # 16x16x16
         self.mambablock3 = MambaBlock(128)
-        self.upsample = nn.ConvTranspose3d(in_channels=128, out_channels=32, kernel_size=3, stride=2, padding=1, output_padding=1)
-        self.mambablock4 = MambaBlock(32)
-        self.upsample2 = nn.ConvTranspose3d(in_channels=32, out_channels=out_channels, kernel_size=7, stride=2, padding=3, output_padding=1)
-
-    def forward(self, x):
-        x = self.stem(x)
-        x = self.mambablock1(x)
-        x = self.downsample(x)
-        x = self.mambablock2(x)
+        self.downsample3 = nn.Conv3d(128, 64, kernel_size=3, stride=2, padding=1)  # 8x8x8 (Bottleneck)
+        self.mambablock4 = MambaBlock(64)
 
         # Decoder
-        x = self.mambablock3(x)
-        x = self.upsample(x)
-        x = self.mambablock4(x)
-        out = self.upsample2(x)
-        
-        return out
+        self.upsample1 = nn.ConvTranspose3d(64, 128, kernel_size=3, stride=2, padding=1, output_padding=1) # 16x16x16
+        self.mambablock5 = MambaBlock(128)
+        self.upsample2 = nn.ConvTranspose3d(128, 64, kernel_size=3, stride=2, padding=1, output_padding=1)  # 32x32x32
+        self.mambablock6 = MambaBlock(64)
+        self.upsample3 = nn.ConvTranspose3d(64, 32, kernel_size=3, stride=2, padding=1, output_padding=1)  # 64x64x64
+        self.mambablock7 = MambaBlock(32)
+        self.upsample4 = nn.ConvTranspose3d(32, out_channels, kernel_size=3, stride=2, padding=1, output_padding=1) # 128x128x128
 
+    def forward(self, x):
+        f1 = self.mambablock1(self.stem(x))
+        f2 = self.mambablock2(self.downsample1(f1))
+        f3 = self.mambablock3(self.downsample2(f2))
+        f4 = self.mambablock4(self.downsample3(f3))
 
+        d1 = self.mambablock5(self.upsample1(f4))
+        d2 = self.mambablock6(self.upsample2(d1))
+        d3 = self.mambablock7(self.upsample3(d2))
 
-class DualDomainLoss(nn.Module):
-    def __init__(self, alpha=1.0, beta=0.4):
+        out = torch.sigmoid(self.upsample4(d3))
+
+        # Paired matching shapes and channels:
+        enc_feats = [f1, f2, f3]
+        dec_feats = [d3, d2, d1]
+
+        return out, enc_feats, dec_feats
+
+class MaskedLoss(nn.Module):
+    def __init__(self, alpha=0.5, beta=0.5):
         super().__init__()
+        self.huber = nn.HuberLoss(delta=0.5)
+        self.l1 = nn.L1Loss(reduction='none')
+        self.mse = nn.MSELoss(reduction='none')
         self.alpha = alpha
         self.beta = beta
-        self.huber = nn.HuberLoss()
-        self.cosine = nn.CosineSimilarity(dim=1)
+    def forward(self, input, target, mask, enc_feats=None, dec_feats=None):
+        element_loss = self.alpha * self.mse(input, target) + self.beta * self.l1(input, target)
+        masked_loss = element_loss * mask
+        loss = masked_loss.sum() / (mask.sum() + 1e-8)
 
-    def forward(self, input_vol, target_vol, enc_feats, dec_feats):
-        l_data = self.huber(input_vol, target_vol)
-        l_feat = 0.0
-        for f_e, f_d in zip(enc_feats, dec_feats):
-            dist = 1.0 - self.cosine(f_e, f_d)
-            l_feat += dist.mean()
-        
-        return self.alpha * l_feat + self.beta * l_data
+        return loss
 
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
