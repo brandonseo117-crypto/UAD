@@ -139,3 +139,7 @@ if __name__ == "__main__":
             break
 
     print(f"\n Tensors saved to: {output_directory.resolve()}")
+
+if __name__ == "__main__":
+    lesample = preprocess(r"C:\Users\Owner\Downloads\flat_nii_output\137_S_0972_MP-RAGE_20071204150242.nii.gz")
+    

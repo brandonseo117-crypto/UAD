@@ -57,19 +57,16 @@ def convert_adni_to_flat_nii(input_adni_dir, output_nii_dir):
             # Run conversion silently unless an error occurs
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
         except subprocess.CalledProcessError as e:
-            print(f"⚠️ Error converting folder {dcm_dir}: {e.stderr.decode().strip()}")
+            print(f"error converting folder {dcm_dir}: {e.stderr.decode().strip()}")
         except FileNotFoundError:
-            print("❌ Error: 'dcm2niix' is not installed or not found in your system PATH.")
+            print("'dcm2niix' is not installed or not found in your system PATH.")
             return
 
     print(f"\n Success! All converted files are located in: {output_path}")
 
 if __name__ == "__main__":
-    # Change this to the path where your raw downloaded ADNI directory lives
-    # It can be a relative path or an absolute path (e.g., "C:/Users/.../Downloads/ADNI")
-    in_root = r"C:\Users\Owner\Downloads\test_set_cn1_dataset\ADNI"
+    in_root = r"C:\Users\Owner\Downloads\figure1\ADNI"
     
-    # The name of the flat folder that will be automatically built inside your project folder
-    out_root = "output_niftis_cn_test"
+    out_root = "flat_nii_output"
     
     convert_adni_to_flat_nii(in_root, out_root)
