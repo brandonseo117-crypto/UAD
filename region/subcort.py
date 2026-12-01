@@ -41,9 +41,9 @@ atlas = atlas[0].numpy()
 
 print(atlas.shape)
 
-ad_folder = Path(r"C:\Users\Owner\Downloads\adscores")
-mci_folder = Path(r"C:\Users\Owner\Downloads\mciscores")
-cn_folder = Path(r"C:\Users\Owner\Downloads\cnscores")
+ad_folder = Path("data/scores/AD")
+mci_folder = Path("data/scores/MCI")
+cn_folder = Path("data/scores/CN")
 all_results = []
 thelist = [ad_folder, mci_folder, cn_folder]
 

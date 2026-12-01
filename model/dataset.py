@@ -60,11 +60,11 @@ class MRITestDataset(Dataset):
 
         return x_tensor, mask, label, vis_date, pt_id
 
-train_dataset = MRITrainDataset(img_dir='/content/drive/MyDrive/UAD/data/train')
+train_dataset = MRITrainDataset(img_dir='data/train')
 train_loader = DataLoader(train_dataset, batch_size=4, shuffle=True)
 
-val_dataset = MRIValDataset(img_dir='/content/drive/MyDrive/UAD/data/val')
+val_dataset = MRIValDataset(img_dir='data/val')
 val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False)
 
-test_dataset = MRITestDataset('/content/drive/MyDrive/UAD/data/test')
+test_dataset = MRITestDataset('data/test')
 test_loader = DataLoader(test_dataset, batch_size=1, shuffle=False)

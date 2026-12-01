@@ -97,7 +97,7 @@ def tensor_to_nifti(tensor: torch.Tensor, output_path: str, affine: np.ndarray =
     print(f" Saved NIfTI file to: {output_path}")
 
 if __name__ == "__main__":
-    patient_directory = Path(r"C:\Users\Owner\Downloads\output_niftis_cn_test") 
+    patient_directory = Path("data/nifti")
     ants_temp = ants.image_read('mni152_template_1mm.nii.gz')
     output_directory = Path('processed_tensors') 
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,3 @@ if __name__ == "__main__":
             break
 
     print(f"\n Tensors saved to: {output_directory.resolve()}")
-
-if __name__ == "__main__":
-    lesample = preprocess(r"C:\Users\Owner\Downloads\flat_nii_output\137_S_0972_MP-RAGE_20071204150242.nii.gz")
-    

@@ -65,7 +65,7 @@ def convert_adni_to_flat_nii(input_adni_dir, output_nii_dir):
     print(f"\n Success! All converted files are located in: {output_path}")
 
 if __name__ == "__main__":
-    in_root = r"C:\Users\Owner\Downloads\figure1\ADNI"
+    in_root = "data/adni/dicom"
     
     out_root = "flat_nii_output"
     
